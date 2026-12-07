@@ -21,6 +21,44 @@ export interface AdminUser {
   isEmailVerified: boolean;
   isActive: boolean;
   createdAt: string;
+  /** Farmers: land size (m²) an admin confirmed against the Farmer ID. Sets the listing cap. */
+  farmArea?: number | null;
+  /** Farmers: land size (m²) they typed at sign-up. Not trusted until an admin confirms it. */
+  farmAreaDeclared?: number | null;
+  farmAreaVerifiedAt?: string | null;
+}
+
+export type ProofStatus = "not_required" | "awaiting" | "submitted" | "rejected" | "verified";
+export type ProofType = "payment" | "receipt" | "delivery" | "other";
+
+export interface TransactionProof {
+  _id: string;
+  file: string;
+  type: ProofType;
+  referenceNumber?: string | null;
+  note?: string;
+  uploadedBy?: { _id: string; name: string; role: Role } | string | null;
+  uploadedAt: string;
+}
+
+/** One variety in a farmer's land capacity (backend utils/landCap.js getCapacitySummary). */
+export interface CapacityVariety {
+  variety: string;
+  maxDozensPerCycle: number;
+  remainingDozens: number;
+  listedDozens: number;
+  soldDozens: number;
+  usedSqm: number;
+  cycleDays: number;
+  placeholder: boolean;
+}
+
+export interface LandCapacity {
+  farmAreaSqm: number | null;
+  netPlantingAreaSqm: number | null;
+  usedSqm: number;
+  remainingSqm: number;
+  varieties: CapacityVariety[];
 }
 
 export interface Pagination {
@@ -42,9 +80,22 @@ export interface Transaction {
   volume: number;
   location?: string;
   flaggedForReview: boolean;
-  /** How far the price was from the 30-day index when it was recorded. */
+  /**
+   * How far the price was from the reference price when it was recorded: the recent typical
+   * (median) price for sales with a flagReason, the 30-day VWAP for older records.
+   */
   deviationPercent: number | null;
+  /** Comma-separated price-check codes, e.g. "outside_band,repeated_pair". Null on older records. */
+  flagReason?: string | null;
   status: TransactionStatus;
+  reviewNote?: string | null;
+  proofStatus?: ProofStatus;
+  proofs?: TransactionProof[];
+  proofDueAt?: string | null;
+  /** Why the admin asked for new proof. */
+  proofNote?: string | null;
+  /** Set by GET /transactions/pending: no proof arrived before proofDueAt. */
+  proofOverdue?: boolean;
   createdAt: string;
 }
 
@@ -184,26 +235,67 @@ export const adminApi = {
 
   pendingTransactions: () => request<{ transactions: Transaction[] }>("/transactions/pending"),
 
-  transactions: (page: number, flowerVariety: string) =>
+  transactions: (page: number, flowerVariety: string, proofStatus = "") =>
     request<{ transactions: Transaction[]; pagination: Pagination }>(
-      `/transactions${queryString({ page, limit: 30, flowerVariety: flowerVariety || undefined })}`
+      `/transactions${queryString({
+        page,
+        limit: 30,
+        flowerVariety: flowerVariety || undefined,
+        proofStatus: proofStatus || undefined,
+      })}`
     ),
 
-  reviewTransaction: (id: string, decision: "approve" | "reject") =>
+  /** request_new_proof needs a reason; reject takes an optional one (shown to both traders). */
+  reviewTransaction: (
+    id: string,
+    decision: "approve" | "reject" | "request_new_proof",
+    reason?: string
+  ) =>
     request<{ transaction: Transaction }>(`/transactions/${id}/review`, {
       method: "PATCH",
-      body: { decision },
+      body: { decision, ...(reason ? { reason } : {}) },
     }),
+
+  /** Sets or corrects a farmer's verified land size (m²), which sets how much they can list. */
+  setFarmArea: (id: string, farmArea: number) =>
+    request<{ user: AdminUser; previousFarmArea: number | null; landCapacity: LandCapacity }>(
+      `/admin/users/${id}/farm-area`,
+      { method: "PATCH", body: { farmArea } }
+    ),
+
+  /** A protected uploaded file (proof of sale) as an object URL. Revoke it when done. */
+  fileUrl: async (fileId: string) => {
+    const token = authToken.get();
+    let response: Response;
+    try {
+      response = await fetch(`${API_URL}/files/${fileId}`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+    } catch {
+      throw new ApiError("Could not load this file.", 0);
+    }
+    if (!response.ok) {
+      if (response.status === 401 && token) expireSession();
+      throw new ApiError("Could not load this file.", response.status);
+    }
+    return URL.createObjectURL(await response.blob());
+  },
 
   verifications: (status: VerificationStatus, page: number) =>
     request<{ users: VerificationUser[]; pagination: Pagination }>(
       `/admin/verifications${queryString({ status, page, limit: 20 })}`
     ),
 
-  reviewVerification: (id: string, decision: "approve" | "reject", reason?: string) =>
+  /** Approving a farmer confirms their farm size: `farmArea` (m²), or their declared size if left out. */
+  reviewVerification: (
+    id: string,
+    decision: "approve" | "reject",
+    reason?: string,
+    farmArea?: number
+  ) =>
     request<{ user: AdminUser; documentDeleted: boolean }>(`/admin/users/${id}/verification`, {
       method: "PATCH",
-      body: { decision, reason },
+      body: { decision, reason, ...(farmArea ? { farmArea } : {}) },
     }),
 
   users: (filters: {
@@ -224,7 +316,10 @@ export const adminApi = {
       })}`
     ),
 
-  user: (id: string) => request<{ user: AdminUser; activity: UserActivity }>(`/admin/users/${id}`),
+  user: (id: string) =>
+    request<{ user: AdminUser; activity: UserActivity; landCapacity?: LandCapacity }>(
+      `/admin/users/${id}`
+    ),
 
   /** Deactivating also cancels the member's active listings and open deals (reported in `cleanup`). */
   setUserStatus: (id: string, isActive: boolean) =>
@@ -327,4 +422,16 @@ export function dealParties(transaction: Transaction) {
   const farmer = nameOf(transaction.farmer);
   const buyer = nameOf(transaction.buyer);
   return farmer && buyer ? `${farmer} → ${buyer}` : null;
+}
+
+export function capitalize(value: string) {
+  return value.charAt(0).toUpperCase() + value.slice(1);
+}
+
+/** Same limit as the backend validator (middleware/validators.js MAX_FARM_AREA_SQM). */
+export const MAX_FARM_AREA_SQM = 1_000_000;
+
+/** "2,500 m² (0.25 ha)" */
+export function formatArea(sqm: number) {
+  return `${formatNumber(sqm)} m² (${formatNumber(sqm / 10_000)} ha)`;
 }

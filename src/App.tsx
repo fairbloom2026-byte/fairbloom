@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import {
+  AlertTriangle,
   ArrowDownToLine,
   ArrowLeft,
   ArrowRight,
@@ -10,7 +11,6 @@ import {
   CheckCheck,
   ChevronDown,
   CircleDollarSign,
-  Clock3,
   Flower2,
   LayoutDashboard,
   Leaf,
@@ -31,18 +31,36 @@ import {
   adminApi,
   ApiError,
   authToken,
+  capitalize,
+  formatArea,
   formatCurrency,
   formatDate,
   formatNumber,
   dealParties,
+  MAX_FARM_AREA_SQM,
   submitterName,
   type AdminNotification,
   type AdminUser,
+  type LandCapacity,
   type Transaction,
-  type TransactionStatus,
   type VerificationStatus,
   type VerificationUser,
 } from "./api";
+import { FarmAreaPanel } from "./farm";
+import { flagSummary, PROOF_STATUS_LABEL, reviewReasons } from "./flags";
+import { ReviewPage } from "./review";
+import {
+  EmptyState,
+  ErrorPanel,
+  Fact,
+  FarmAreaField,
+  LoadingCard,
+  LoadingRows,
+  MiniTransaction,
+  Modal,
+  Pagination,
+  StatusBadge,
+} from "./ui";
 
 type Page = "overview" | "review" | "history" | "verifications" | "members";
 type Notice = { message: string; tone: "success" | "error" };
@@ -51,7 +69,8 @@ const pageMeta: Record<Page, { label: string; description: string }> = {
   overview: { label: "Overview", description: "A clear view of what needs your attention." },
   review: {
     label: "Sale review",
-    description: "Review deal prices that were far from the market index before they count.",
+    description:
+      "Check proof of sale and prices the price check flagged, before a sale counts in the index.",
   },
   history: {
     label: "Sale records",
@@ -407,10 +426,10 @@ function Sidebar({
   );
 }
 
-/** Where an admin notification leads. The backend sends admins these two types (see utils/notify.js callers). */
+/** Where an admin notification leads (types sent to admins by the backend's notifyAdmins callers). */
 function notificationPage(item: AdminNotification): Page | null {
   if (item.type === "verification_pending") return "verifications";
-  if (item.type === "transaction_flagged") return "review";
+  if (item.type === "transaction_flagged" || item.type === "proof_submitted") return "review";
   return null;
 }
 
@@ -797,159 +816,6 @@ function MetricCard({
   );
 }
 
-function ReviewPage({ notify }: { notify: (message: string, tone?: Notice["tone"]) => void }) {
-  const [items, setItems] = useState<Transaction[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-  const [reload, setReload] = useState(0);
-  const [busyId, setBusyId] = useState("");
-
-  useEffect(() => {
-    let active = true;
-    setLoading(true);
-    setError("");
-    adminApi
-      .pendingTransactions()
-      .then(({ transactions }) => {
-        if (active) setItems(transactions);
-      })
-      .catch((reason) => {
-        if (active) setError(reason instanceof Error ? reason.message : "Unable to load sales.");
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [reload]);
-
-  const decide = async (item: Transaction, decision: "approve" | "reject") => {
-    const action = decision === "approve" ? "Approve" : "Reject";
-    if (
-      !window.confirm(
-        `${action} the ${item.flowerVariety} sale between ${dealParties(item) ?? submitterName(item)}?`
-      )
-    )
-      return;
-    setBusyId(item._id);
-    try {
-      await adminApi.reviewTransaction(item._id, decision);
-      setItems((current) => current.filter((entry) => entry._id !== item._id));
-      notify(`Sale ${decision === "approve" ? "approved" : "rejected"}.`);
-    } catch (reason) {
-      notify(
-        reason instanceof Error ? reason.message : `Could not ${action.toLowerCase()} this sale.`,
-        "error"
-      );
-    } finally {
-      setBusyId("");
-    }
-  };
-
-  return (
-    <div className="stack-md">
-      <div className="queue-summary">
-        <span className="queue-icon">
-          <Clock3 size={19} />
-        </span>
-        <span>
-          <strong>
-            {loading ? "Loading" : items.length} {items.length === 1 ? "sale" : "sales"} waiting
-          </strong>
-          <small>Approved sales contribute to the FairBloom price index.</small>
-        </span>
-        <button
-          className="icon-button"
-          aria-label="Refresh sales"
-          onClick={() => setReload((value) => value + 1)}
-        >
-          <RefreshCw size={17} />
-        </button>
-      </div>
-      {error ? (
-        <ErrorPanel message={error} onRetry={() => setReload((value) => value + 1)} />
-      ) : null}
-      <section className="panel table-panel">
-        <div className="panel-heading">
-          <div>
-            <span className="eyebrow">FLAGGED BY PRICE CHECK</span>
-            <h3>Sales awaiting review</h3>
-          </div>
-          <span className="count-pill">{items.length}</span>
-        </div>
-        {loading ? (
-          <LoadingRows count={4} />
-        ) : items.length ? (
-          <div className="table-scroll">
-            <table>
-              <thead>
-                <tr>
-                  <th>Sale</th>
-                  <th>Traders</th>
-                  <th>Agreed price</th>
-                  <th>Submitted</th>
-                  <th>Review</th>
-                </tr>
-              </thead>
-              <tbody>
-                {items.map((item) => (
-                  <tr key={item._id}>
-                    <td>
-                      <strong className="table-primary">{item.flowerVariety}</strong>
-                      {item.location ? <small className="table-sub">{item.location}</small> : null}
-                    </td>
-                    <td>
-                      <strong>{dealParties(item) ?? submitterName(item)}</strong>
-                      <small className="table-sub">
-                        {dealParties(item) ? "Farmer → Buyer" : "Member"}
-                      </small>
-                    </td>
-                    <td>
-                      <strong>{formatCurrency(item.price)}</strong>
-                      <small className="table-sub">
-                        {formatNumber(item.volume)} dozen
-                        {item.deviationPercent !== null
-                          ? ` · ${formatNumber(item.deviationPercent)}% from index`
-                          : ""}
-                      </small>
-                    </td>
-                    <td className="table-muted">{formatDate(item.createdAt)}</td>
-                    <td>
-                      <div className="table-actions">
-                        <button
-                          className="button button-danger-soft button-sm"
-                          disabled={busyId === item._id}
-                          onClick={() => void decide(item, "reject")}
-                        >
-                          <X size={15} /> Reject
-                        </button>
-                        <button
-                          className="button button-primary button-sm"
-                          disabled={busyId === item._id}
-                          onClick={() => void decide(item, "approve")}
-                        >
-                          <Check size={15} /> Approve
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        ) : !error ? (
-          <EmptyState
-            icon={Check}
-            title="Nothing waiting"
-            body="Every sale submission has been reviewed."
-          />
-        ) : null}
-      </section>
-    </div>
-  );
-}
-
 function HistoryPage() {
   const [search, setSearch] = useState("");
   const [debounced, setDebounced] = useState("");
@@ -960,6 +826,8 @@ function HistoryPage() {
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [proofStatus, setProofStatus] = useState("");
+  const [explaining, setExplaining] = useState<Transaction | null>(null);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -974,7 +842,7 @@ function HistoryPage() {
     setLoading(true);
     setError("");
     adminApi
-      .transactions(page, debounced)
+      .transactions(page, debounced, proofStatus)
       .then((result) => {
         if (!active) return;
         setItems(result.transactions);
@@ -991,7 +859,7 @@ function HistoryPage() {
     return () => {
       active = false;
     };
-  }, [page, debounced, reload]);
+  }, [page, debounced, proofStatus, reload]);
 
   return (
     <section className="panel table-panel">
@@ -1000,20 +868,41 @@ function HistoryPage() {
           <span className="eyebrow">RECORDS</span>
           <h3>All sale transactions</h3>
         </div>
-        <label className="search-box">
-          <Search size={17} />
-          <input
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            placeholder="Search flower variety"
-            aria-label="Search flower variety"
-          />
-          {search ? (
-            <button aria-label="Clear search" onClick={() => setSearch("")}>
-              <X size={15} />
-            </button>
-          ) : null}
-        </label>
+        <div className="history-filters">
+          <label className="select-box">
+            <span className="sr-only">Proof status</span>
+            <select
+              value={proofStatus}
+              onChange={(event) => {
+                setProofStatus(event.target.value);
+                setPage(1);
+              }}
+              aria-label="Filter by proof status"
+            >
+              <option value="">Any proof status</option>
+              {Object.entries(PROOF_STATUS_LABEL).map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </select>
+            <ChevronDown size={15} />
+          </label>
+          <label className="search-box">
+            <Search size={17} />
+            <input
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder="Search flower variety"
+              aria-label="Search flower variety"
+            />
+            {search ? (
+              <button aria-label="Clear search" onClick={() => setSearch("")}>
+                <X size={15} />
+              </button>
+            ) : null}
+          </label>
+        </div>
       </div>
       {error ? (
         <ErrorPanel message={error} onRetry={() => setReload((value) => value + 1)} />
@@ -1022,12 +911,13 @@ function HistoryPage() {
         <LoadingRows count={5} />
       ) : items.length ? (
         <div className="table-scroll">
-          <table>
+          <table className="stack-table">
             <thead>
               <tr>
                 <th>Flower variety</th>
                 <th>Traders</th>
                 <th>Sale details</th>
+                <th>Price check</th>
                 <th>Status</th>
                 <th>Date</th>
               </tr>
@@ -1035,24 +925,39 @@ function HistoryPage() {
             <tbody>
               {items.map((item) => (
                 <tr key={item._id}>
-                  <td>
+                  <td data-label="Variety">
                     <strong className="table-primary">{item.flowerVariety}</strong>
                     {item.location ? <small className="table-sub">{item.location}</small> : null}
                   </td>
-                  <td>
+                  <td data-label="Traders">
                     {dealParties(item) ?? submitterName(item)}
                     <small className="table-sub">
                       {item.source === "manual" ? "Manual report" : "Accepted deal"}
                     </small>
                   </td>
-                  <td>
+                  <td data-label="Sale">
                     <strong>{formatCurrency(item.price)}</strong>
                     <small className="table-sub">{formatNumber(item.volume)} dozen</small>
                   </td>
-                  <td>
-                    <StatusBadge status={item.status} />
+                  <td data-label="Price check">
+                    {flagSummary(item) ? (
+                      <button className="flag-link" onClick={() => setExplaining(item)}>
+                        <AlertTriangle size={14} aria-hidden="true" />
+                        {flagSummary(item)}
+                      </button>
+                    ) : (
+                      <span className="table-muted">Passed</span>
+                    )}
                   </td>
-                  <td className="table-muted">{formatDate(item.createdAt)}</td>
+                  <td data-label="Status">
+                    <StatusBadge status={item.status} />
+                    {item.proofStatus && item.proofStatus !== "not_required" ? (
+                      <small className="table-sub">{PROOF_STATUS_LABEL[item.proofStatus]}</small>
+                    ) : null}
+                  </td>
+                  <td data-label="Date" className="table-muted">
+                    {formatDate(item.createdAt)}
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -1062,10 +967,49 @@ function HistoryPage() {
         <EmptyState
           icon={TrendingUp}
           title="No sale records found"
-          body={search ? "Try another flower variety." : "Sale transactions will appear here."}
+          body={
+            search || proofStatus
+              ? "Try another flower variety or proof status."
+              : "Sale transactions will appear here."
+          }
         />
       ) : null}
       <Pagination page={page} pages={pages} total={total} pageSize={30} onChange={setPage} />
+      {explaining ? (
+        <Modal
+          title={`Why this ${explaining.flowerVariety} sale was flagged`}
+          onClose={() => setExplaining(null)}
+        >
+          <div className="stack-md">
+            <p className="decision-sale">
+              <strong>
+                {formatNumber(explaining.volume)} dozen at {formatCurrency(explaining.price)}
+              </strong>
+              <span>
+                {dealParties(explaining) ?? submitterName(explaining)} ·{" "}
+                {formatDate(explaining.createdAt)}
+              </span>
+            </p>
+            <ul className="reason-list">
+              {reviewReasons(explaining)
+                .filter((reason) => reason.tone !== "proof")
+                .map((reason) => (
+                  <li key={reason.code} className={`reason reason-${reason.tone}`}>
+                    <AlertTriangle size={17} aria-hidden="true" />
+                    <span>
+                      <strong>{reason.title}</strong>
+                      <span>{reason.detail}</span>
+                    </span>
+                  </li>
+                ))}
+            </ul>
+            <p className="muted">
+              Outcome: <StatusBadge status={explaining.status} />
+              {explaining.reviewNote ? ` Note: ${explaining.reviewNote}` : ""}
+            </p>
+          </div>
+        </Modal>
+      ) : null}
     </section>
   );
 }
@@ -1086,6 +1030,9 @@ function VerificationsPage({
   const [busyId, setBusyId] = useState("");
   const [rejecting, setRejecting] = useState<VerificationUser | null>(null);
   const [reason, setReason] = useState("");
+  // Approving a farmer confirms their farm size (m²), which sets how much they can list.
+  const [approvingFarmer, setApprovingFarmer] = useState<VerificationUser | null>(null);
+  const [farmAreaInput, setFarmAreaInput] = useState("");
 
   useEffect(() => {
     let active = true;
@@ -1119,14 +1066,16 @@ function VerificationsPage({
   const decide = async (
     item: VerificationUser,
     decision: "approve" | "reject",
-    rejectionReason?: string
+    rejectionReason?: string,
+    farmArea?: number
   ) => {
     setBusyId(item._id);
     try {
-      await adminApi.reviewVerification(item._id, decision, rejectionReason);
+      await adminApi.reviewVerification(item._id, decision, rejectionReason, farmArea);
       notify(`Verification ${decision === "approve" ? "approved" : "rejected"}.`);
       setRejecting(null);
       setReason("");
+      setApprovingFarmer(null);
       setReload((value) => value + 1);
     } catch (cause) {
       notify(
@@ -1142,6 +1091,14 @@ function VerificationsPage({
     event.preventDefault();
     if (!rejecting || !reason.trim() || reason.trim().length > 300) return;
     void decide(rejecting, "reject", reason.trim());
+  };
+
+  const farmAreaValue = Number(farmAreaInput);
+  const farmAreaValid = farmAreaValue > 0 && farmAreaValue <= MAX_FARM_AREA_SQM;
+  const submitFarmerApproval = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!approvingFarmer || !farmAreaValid) return;
+    void decide(approvingFarmer, "approve", undefined, farmAreaValue);
   };
 
   return (
@@ -1186,7 +1143,12 @@ function VerificationsPage({
               item={item}
               status={status}
               busy={busyId === item._id}
-              onApprove={() => void decide(item, "approve")}
+              onApprove={() => {
+                if (item.role === "farmer") {
+                  setApprovingFarmer(item);
+                  setFarmAreaInput(item.farmAreaDeclared ? String(item.farmAreaDeclared) : "");
+                } else void decide(item, "approve");
+              }}
               onReject={() => {
                 setRejecting(item);
                 setReason("");
@@ -1239,6 +1201,46 @@ function VerificationsPage({
                 disabled={!reason.trim() || busyId === rejecting._id}
               >
                 {busyId === rejecting._id ? "Submitting…" : "Reject verification"}
+              </button>
+            </div>
+          </form>
+        </Modal>
+      ) : null}
+      {approvingFarmer ? (
+        <Modal title={`Approve ${approvingFarmer.name}`} onClose={() => setApprovingFarmer(null)}>
+          <form className="stack-md" onSubmit={submitFarmerApproval}>
+            <p className="muted">
+              Confirm the farm size printed on the Farmer ID. It sets how many dozens this farmer
+              can list and sell per harvest cycle, and the farmer can&apos;t change it.
+            </p>
+            {approvingFarmer.farmAreaDeclared ? (
+              <div className="info-banner">
+                <MapPin size={18} />
+                <span>
+                  The farmer declared {formatArea(approvingFarmer.farmAreaDeclared)} at sign-up.
+                  Correct it if the ID shows a different size.
+                </span>
+              </div>
+            ) : (
+              <div className="info-banner info-banner-warning">
+                <MapPin size={18} />
+                <span>The farmer didn&apos;t declare a farm size. Enter the size from the ID.</span>
+              </div>
+            )}
+            <FarmAreaField value={farmAreaInput} onChange={setFarmAreaInput} />
+            <div className="modal-actions">
+              <button
+                type="button"
+                className="button button-quiet"
+                onClick={() => setApprovingFarmer(null)}
+              >
+                Cancel
+              </button>
+              <button
+                className="button button-primary"
+                disabled={!farmAreaValid || busyId === approvingFarmer._id}
+              >
+                {busyId === approvingFarmer._id ? "Approving…" : "Approve farmer"}
               </button>
             </div>
           </form>
@@ -1338,6 +1340,18 @@ function VerificationCard({
           ) : null}
           {item.buyerCategory ? <span>{item.buyerCategory}</span> : null}
         </div>
+        {item.role === "farmer" ? (
+          <p className="farm-size-line">
+            <span>Farm size</span>
+            <strong>
+              {item.farmArea
+                ? `${formatArea(item.farmArea)} · confirmed`
+                : item.farmAreaDeclared
+                  ? `${formatArea(item.farmAreaDeclared)} · declared, not yet confirmed`
+                  : "Not declared"}
+            </strong>
+          </p>
+        ) : null}
         {item.verificationNote ? <p className="review-note">{item.verificationNote}</p> : null}
         <p className="submitted-date">Joined {formatDate(item.createdAt)}</p>
         {status === "pending" ? (
@@ -1506,7 +1520,7 @@ function MembersPage({ notify }: { notify: (message: string, tone?: Notice["tone
         <LoadingRows count={4} />
       ) : items.length ? (
         <div className="table-scroll">
-          <table>
+          <table className="stack-table">
             <thead>
               <tr>
                 <th>Member</th>
@@ -1519,8 +1533,12 @@ function MembersPage({ notify }: { notify: (message: string, tone?: Notice["tone
             </thead>
             <tbody>
               {items.map((item) => (
-                <tr key={item._id}>
-                  <td>
+                <tr
+                  key={item._id}
+                  className="row-clickable"
+                  onClick={() => setSelectedId(item._id)}
+                >
+                  <td data-label="Member">
                     <div className="member-cell">
                       <span className="profile-monogram">
                         {item.name.slice(0, 1).toUpperCase()}
@@ -1531,17 +1549,24 @@ function MembersPage({ notify }: { notify: (message: string, tone?: Notice["tone
                       </span>
                     </div>
                   </td>
-                  <td>
+                  <td data-label="Role">
                     <span className="role-pill">{item.role}</span>
+                    {item.role === "farmer" &&
+                    item.verificationStatus === "approved" &&
+                    !item.farmArea ? (
+                      <small className="table-sub table-warning">
+                        No farm size: can&apos;t sell
+                      </small>
+                    ) : null}
                   </td>
-                  <td>
+                  <td data-label="Verification">
                     {item.role === "admin" ? (
                       <span className="table-muted">Not required</span>
                     ) : (
                       <StatusBadge status={item.verificationStatus} />
                     )}
                   </td>
-                  <td>
+                  <td data-label="Account">
                     <span
                       className={`account-state ${item.isActive ? "is-active" : "is-inactive"}`}
                     >
@@ -1549,11 +1574,16 @@ function MembersPage({ notify }: { notify: (message: string, tone?: Notice["tone
                       {item.isActive ? "Active" : "Inactive"}
                     </span>
                   </td>
-                  <td className="table-muted">{formatDate(item.createdAt)}</td>
-                  <td>
+                  <td data-label="Joined" className="table-muted">
+                    {formatDate(item.createdAt)}
+                  </td>
+                  <td data-label="">
                     <button
                       className="button button-quiet button-sm"
-                      onClick={() => setSelectedId(item._id)}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        setSelectedId(item._id);
+                      }}
                     >
                       View account <ArrowRight size={14} />
                     </button>
@@ -1597,6 +1627,7 @@ function MemberDetail({
   const [retention, setRetention] = useState<"anonymize" | "delete">("anonymize");
   const [busy, setBusy] = useState(false);
   const [reload, setReload] = useState(0);
+  const [capacity, setCapacity] = useState<LandCapacity | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -1608,6 +1639,7 @@ function MemberDetail({
         if (active) {
           setUser(result.user);
           setActivity(result.activity);
+          setCapacity(result.landCapacity ?? null);
         }
       })
       .catch((cause) => {
@@ -1741,6 +1773,17 @@ function MemberDetail({
           ))}
         </div>
       </section>
+      {user.role === "farmer" ? (
+        <FarmAreaPanel
+          user={user}
+          capacity={capacity}
+          notify={notify}
+          onSaved={(updated, nextCapacity) => {
+            setUser(updated);
+            setCapacity(nextCapacity);
+          }}
+        />
+      ) : null}
       {user.role !== "admin" ? (
         <>
           <section className="panel action-panel">
@@ -1799,7 +1842,9 @@ function MemberDetail({
               </label>
               <label className="field">
                 <span>
-                  Type <strong>{user.email}</strong> to confirm
+                  <span>
+                    Type <strong>{user.email}</strong> to confirm
+                  </span>
                 </span>
                 <input
                   type="email"
@@ -1832,196 +1877,4 @@ function MemberDetail({
       )}
     </div>
   );
-}
-
-function Fact({ label, value }: { label: string; value: ReactNode }) {
-  return (
-    <div className="fact">
-      <span>{label}</span>
-      <strong>{value}</strong>
-    </div>
-  );
-}
-
-function MiniTransaction({ transaction }: { transaction: Transaction }) {
-  return (
-    <div className="mini-transaction">
-      <span className="mini-flower-icon">
-        <Flower2 size={17} />
-      </span>
-      <span className="mini-transaction-copy">
-        <strong>{transaction.flowerVariety}</strong>
-        <small>
-          {dealParties(transaction) ?? submitterName(transaction)} ·{" "}
-          {formatDate(transaction.createdAt)}
-        </small>
-      </span>
-      <strong className="mini-price">{formatCurrency(transaction.price)}</strong>
-    </div>
-  );
-}
-
-function StatusBadge({ status }: { status: TransactionStatus | VerificationStatus }) {
-  const label = status === "pending" ? "Pending" : capitalize(status);
-  return (
-    <span className={`status-badge status-${status}`}>
-      <i />
-      {label}
-    </span>
-  );
-}
-
-function Pagination({
-  page,
-  pages,
-  total,
-  onChange,
-  pageSize = 20,
-}: {
-  page: number;
-  pages: number;
-  total: number;
-  pageSize?: number;
-  onChange: (page: number) => void;
-}) {
-  if (total === 0) return null;
-  const first = (page - 1) * pageSize + 1;
-  const last = Math.min(page * pageSize, total);
-  return (
-    <div className="pagination">
-      <span>
-        Showing{" "}
-        <strong>
-          {first}–{last}
-        </strong>{" "}
-        of <strong>{total.toLocaleString()}</strong>
-      </span>
-      <div>
-        <button
-          className="icon-button"
-          aria-label="Previous page"
-          disabled={page <= 1}
-          onClick={() => onChange(page - 1)}
-        >
-          <ArrowLeft size={16} />
-        </button>
-        <span>
-          Page {page} of {Math.max(pages, 1)}
-        </span>
-        <button
-          className="icon-button"
-          aria-label="Next page"
-          disabled={page >= pages}
-          onClick={() => onChange(page + 1)}
-        >
-          <ArrowRight size={16} />
-        </button>
-      </div>
-    </div>
-  );
-}
-
-function EmptyState({
-  icon: Icon,
-  title,
-  body,
-}: {
-  icon: typeof Check;
-  title: string;
-  body: string;
-}) {
-  return (
-    <div className="empty-state">
-      <span>
-        <Icon size={23} />
-      </span>
-      <strong>{title}</strong>
-      <p>{body}</p>
-    </div>
-  );
-}
-
-function ErrorPanel({ message, onRetry }: { message: string; onRetry: () => void }) {
-  return (
-    <div className="error-panel" role="alert">
-      <div>
-        <ShieldX size={18} />
-        <span>{message}</span>
-      </div>
-      <button className="button button-quiet button-sm" onClick={onRetry}>
-        <RefreshCw size={14} /> Try again
-      </button>
-    </div>
-  );
-}
-
-function LoadingRows({ count }: { count: number }) {
-  return (
-    <div className="loading-rows" aria-label="Loading">
-      {Array.from({ length: count }, (_, index) => (
-        <div className="skeleton-row" key={index}>
-          <span />
-          <span />
-          <span />
-        </div>
-      ))}
-    </div>
-  );
-}
-
-function LoadingCard() {
-  return (
-    <div className="panel loading-card">
-      <div className="skeleton-image" />
-      <LoadingRows count={2} />
-    </div>
-  );
-}
-
-function Modal({
-  title,
-  children,
-  onClose,
-  className = "",
-}: {
-  title: string;
-  children: ReactNode;
-  onClose: () => void;
-  className?: string;
-}) {
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onClose]);
-
-  return (
-    <div
-      className="modal-backdrop"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
-      }}
-    >
-      <section
-        className={`modal-card ${className}`.trim()}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="modal-title"
-      >
-        <div className="modal-heading">
-          <h2 id="modal-title">{title}</h2>
-          <button className="icon-button" aria-label="Close" onClick={onClose}>
-            <X size={18} />
-          </button>
-        </div>
-        {children}
-      </section>
-    </div>
-  );
-}
-
-function capitalize(value: string) {
-  return value.charAt(0).toUpperCase() + value.slice(1);
 }
