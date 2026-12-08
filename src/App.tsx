@@ -48,12 +48,16 @@ import {
 } from "./api";
 import { FarmAreaPanel } from "./farm";
 import { flagSummary, PROOF_STATUS_LABEL, reviewReasons } from "./flags";
+import Toast from "react-bootstrap/Toast";
+import ToastContainer from "react-bootstrap/ToastContainer";
+import { useConfirm } from "./confirm-context";
 import { ReviewPage } from "./review";
 import {
   EmptyState,
   ErrorPanel,
   Fact,
   FarmAreaField,
+  InlineAlert,
   LoadingCard,
   LoadingRows,
   MiniTransaction,
@@ -242,12 +246,36 @@ export default function App() {
           {page === "members" ? <MembersPage notify={notify} /> : null}
         </div>
       </main>
-      {notice ? (
-        <div className={`toast toast-${notice.tone}`} role="status">
-          {notice.tone === "success" ? <Check size={17} /> : <ShieldX size={17} />}
-          {notice.message}
-        </div>
-      ) : null}
+      <ToastContainer
+        position="bottom-end"
+        containerPosition="fixed"
+        className="fb-toast-container"
+      >
+        <Toast
+          show={!!notice}
+          onClose={() => setNotice(null)}
+          className={`fb-toast fb-toast-${notice?.tone ?? "success"}`}
+          role={notice?.tone === "error" ? "alert" : "status"}
+          aria-live={notice?.tone === "error" ? "assertive" : "polite"}
+          aria-atomic="true"
+        >
+          <Toast.Body>
+            <span className="fb-toast-badge" aria-hidden="true">
+              {notice?.tone === "error" ? <ShieldX size={17} /> : <Check size={17} />}
+            </span>
+            <span className="fb-toast-copy">
+              <strong>{notice?.tone === "error" ? "Something went wrong" : "Done"}</strong>
+              <span>{notice?.message}</span>
+            </span>
+            <button
+              type="button"
+              className="btn-close btn-close-white"
+              aria-label="Dismiss"
+              onClick={() => setNotice(null)}
+            />
+          </Toast.Body>
+        </Toast>
+      </ToastContainer>
     </div>
   );
 }
@@ -336,9 +364,9 @@ function LoginScreen({ onLogin }: { onLogin: (email: string, password: string) =
             />
           </label>
           {error ? (
-            <div className="form-error" role="alert">
+            <InlineAlert tone="danger" title="Couldn't sign you in">
               {error}
-            </div>
+            </InlineAlert>
           ) : null}
           <button className="button button-primary login-submit" disabled={busy}>
             {busy ? (
@@ -566,9 +594,9 @@ function NotificationBell({ onNavigate }: { onNavigate: (page: Page) => void }) 
             </button>
           </div>
           {error ? (
-            <div className="form-error notif-error" role="alert">
+            <InlineAlert tone="danger" className="notif-error">
               {error}
-            </div>
+            </InlineAlert>
           ) : null}
           {loading && !items.length ? (
             <div className="notif-loading">
@@ -1214,18 +1242,14 @@ function VerificationsPage({
               can list and sell per harvest cycle, and the farmer can&apos;t change it.
             </p>
             {approvingFarmer.farmAreaDeclared ? (
-              <div className="info-banner">
-                <MapPin size={18} />
-                <span>
-                  The farmer declared {formatArea(approvingFarmer.farmAreaDeclared)} at sign-up.
-                  Correct it if the ID shows a different size.
-                </span>
-              </div>
+              <InlineAlert tone="info" title="Check the declared size">
+                The farmer declared {formatArea(approvingFarmer.farmAreaDeclared)} at sign-up.
+                Correct it if the ID shows a different size.
+              </InlineAlert>
             ) : (
-              <div className="info-banner info-banner-warning">
-                <MapPin size={18} />
-                <span>The farmer didn&apos;t declare a farm size. Enter the size from the ID.</span>
-              </div>
+              <InlineAlert tone="warning" title="No farm size declared">
+                Enter the land size printed on the Farmer ID.
+              </InlineAlert>
             )}
             <FarmAreaField value={farmAreaInput} onChange={setFarmAreaInput} />
             <div className="modal-actions">
@@ -1352,7 +1376,11 @@ function VerificationCard({
             </strong>
           </p>
         ) : null}
-        {item.verificationNote ? <p className="review-note">{item.verificationNote}</p> : null}
+        {item.verificationNote ? (
+          <InlineAlert tone="danger" title="Rejection reason" className="fb-alert-compact">
+            {item.verificationNote}
+          </InlineAlert>
+        ) : null}
         <p className="submitted-date">Joined {formatDate(item.createdAt)}</p>
         {status === "pending" ? (
           <div className="verification-actions">
@@ -1616,6 +1644,7 @@ function MemberDetail({
   onChanged: () => void;
   notify: (message: string, tone?: Notice["tone"]) => void;
 }) {
+  const confirm = useConfirm();
   const [user, setUser] = useState<AdminUser | null>(null);
   const [activity, setActivity] = useState<{
     activeListings: number;
@@ -1660,12 +1689,13 @@ function MemberDetail({
     const detail = user.isActive
       ? "Active listings will be cancelled and open deals will be cancelled."
       : "This member will be able to sign in again.";
-    if (
-      !window.confirm(
-        `${action === "deactivate" ? "Deactivate" : "Reactivate"} ${user.name}?\n\n${detail}`
-      )
-    )
-      return;
+    const ok = await confirm({
+      title: `${action === "deactivate" ? "Deactivate" : "Reactivate"} ${user.name}?`,
+      body: detail,
+      confirmLabel: action === "deactivate" ? "Deactivate member" : "Reactivate member",
+      tone: action === "deactivate" ? "danger" : "primary",
+    });
+    if (!ok) return;
     setBusy(true);
     try {
       const result = await adminApi.setUserStatus(id, !user.isActive);
@@ -1689,12 +1719,13 @@ function MemberDetail({
       retention === "anonymize"
         ? "Transaction history will be anonymized and kept in the price index."
         : "The member's transaction history will also be deleted.";
-    if (
-      !window.confirm(
-        `Permanently erase ${user.name}?\n\n${transactionText}\n\nThis cannot be undone.`
-      )
-    )
-      return;
+    const ok = await confirm({
+      title: `Permanently erase ${user.name}?`,
+      body: [transactionText, "This cannot be undone."],
+      confirmLabel: "Erase account permanently",
+      tone: "danger",
+    });
+    if (!ok) return;
     setBusy(true);
     setError("");
     try {
@@ -1752,10 +1783,9 @@ function MemberDetail({
           {user.buyerCategory ? <Fact label="Buyer category" value={user.buyerCategory} /> : null}
         </div>
         {user.verificationNote ? (
-          <div className="review-note detail-note">
-            <ShieldX size={16} />
+          <InlineAlert tone="danger" title="Rejection reason" className="detail-note">
             {user.verificationNote}
-          </div>
+          </InlineAlert>
         ) : null}
       </section>
       <section className="panel">
@@ -1855,9 +1885,9 @@ function MemberDetail({
                 />
               </label>
               {error ? (
-                <div className="form-error" role="alert">
+                <InlineAlert tone="danger" title="Couldn't erase this account">
                   {error}
-                </div>
+                </InlineAlert>
               ) : null}
               <button
                 className="button button-danger"
@@ -1870,10 +1900,9 @@ function MemberDetail({
           </section>
         </>
       ) : (
-        <div className="info-banner">
-          <ShieldCheck size={18} />
-          <span>Administrator accounts cannot be deactivated or erased here.</span>
-        </div>
+        <InlineAlert tone="info" title="Protected account">
+          Administrator accounts can&apos;t be deactivated or erased here.
+        </InlineAlert>
       )}
     </div>
   );

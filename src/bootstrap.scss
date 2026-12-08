@@ -1,0 +1,77 @@
+// Bootstrap, limited to what the admin uses (modals, alerts, toasts, close button) and
+// recoloured with the FairBloom palette from styles.css. Its reset, grid, buttons and forms
+// are deliberately left out so the rest of the workspace keeps its own design.
+
+@import "bootstrap/scss/functions";
+
+// ---- FairBloom theme ----
+$primary: #14513b; // --pine
+$secondary: #4a5b52; // --muted
+$success: #1b6b3a; // --success
+$info: #14513b;
+$warning: #f4b63a; // --gold
+$danger: #b3261e; // --danger
+$light: #f0efe8; // --surface-muted
+$dark: #0e3b2c; // --forest
+
+// Alert fills use the soft tones already used across the admin.
+$primary-bg-subtle: #edf6ef;
+$primary-border-subtle: #d5e5d9;
+$primary-text-emphasis: #315a42;
+$info-bg-subtle: #edf6ef;
+$info-border-subtle: #d5e5d9;
+$info-text-emphasis: #315a42;
+$success-bg-subtle: #d9ebe1; // --success-soft
+$success-border-subtle: #bcdac8;
+$success-text-emphasis: #1b6b3a;
+$warning-bg-subtle: #fdf4dc;
+$warning-border-subtle: #f1d891;
+$warning-text-emphasis: #7a4f00; // --warning
+$danger-bg-subtle: #fae0dd; // --danger-soft
+$danger-border-subtle: #f2c4bf;
+$danger-text-emphasis: #822d28;
+
+$font-family-sans-serif: "DM Sans", "Segoe UI", sans-serif;
+$body-color: #0f1f18; // --ink
+$body-bg: #faf8f3; // --paper
+$border-color: #ece9df; // --border
+$border-radius: 10px;
+$border-radius-lg: 15px;
+$font-size-base: 0.875rem; // 14px, the admin body size
+
+$modal-content-border-radius: 15px;
+$modal-content-border-color: rgb(255 255 255 / 50%);
+$modal-content-box-shadow-sm-up: 0 22px 65px rgb(0 0 0 / 22%);
+$modal-backdrop-bg: #0a1911;
+$modal-backdrop-opacity: 0.55;
+$modal-header-border-width: 0;
+$modal-footer-border-width: 0;
+$modal-inner-padding: 1.3rem;
+$modal-header-padding: 1.3rem 1.3rem 0.4rem;
+$modal-md: 460px;
+$modal-lg: 960px;
+
+$alert-padding-y: 0.8rem;
+$alert-padding-x: 0.95rem;
+$alert-border-radius: 10px;
+
+$toast-max-width: 440px;
+$toast-padding-x: 0.95rem;
+$toast-padding-y: 0.75rem;
+$toast-font-size: 0.875rem;
+$toast-border-radius: 10px;
+$toast-box-shadow: 0 12px 32px rgb(10 25 17 / 25%);
+$toast-background-color: #0e3b2c; // --forest
+$toast-color: #fff;
+$toast-border-width: 0;
+
+@import "bootstrap/scss/variables";
+@import "bootstrap/scss/variables-dark";
+@import "bootstrap/scss/maps";
+@import "bootstrap/scss/mixins";
+@import "bootstrap/scss/root";
+@import "bootstrap/scss/transitions";
+@import "bootstrap/scss/close";
+@import "bootstrap/scss/modal";
+@import "bootstrap/scss/alert";
+@import "bootstrap/scss/toasts";

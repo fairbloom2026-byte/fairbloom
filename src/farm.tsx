@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { Info, Sprout } from "lucide-react";
+import { Sprout } from "lucide-react";
 import {
   adminApi,
   formatArea,
@@ -9,7 +9,7 @@ import {
   type AdminUser,
   type LandCapacity,
 } from "./api";
-import { Fact, FarmAreaField } from "./ui";
+import { Fact, FarmAreaField, InlineAlert } from "./ui";
 
 /**
  * A farmer's verified farm size and what it allows them to sell
@@ -69,16 +69,13 @@ export function FarmAreaPanel({
       </div>
 
       {!user.farmArea ? (
-        <div className="info-banner info-banner-warning">
-          <Info size={18} />
-          <span>
-            No confirmed farm size yet, so this farmer <strong>can&apos;t list or sell</strong>.
-            {user.farmAreaDeclared
-              ? ` They declared ${formatArea(user.farmAreaDeclared)} at sign-up.`
-              : " They didn't declare one."}{" "}
-            Check the Farmer ID and enter the size below.
-          </span>
-        </div>
+        <InlineAlert tone="warning" title="This farmer can't sell yet">
+          There&apos;s no confirmed farm size, so they can&apos;t list or sell.
+          {user.farmAreaDeclared
+            ? ` They declared ${formatArea(user.farmAreaDeclared)} at sign-up.`
+            : " They didn't declare one."}{" "}
+          Check the Farmer ID and enter the size below.
+        </InlineAlert>
       ) : null}
 
       <div className="activity-grid">
@@ -159,9 +156,9 @@ export function FarmAreaPanel({
           label={user.farmArea ? "Correct the farm size" : "Set the farm size"}
         />
         {error ? (
-          <div className="form-error" role="alert">
+          <InlineAlert tone="danger" title="Couldn't save the farm size">
             {error}
-          </div>
+          </InlineAlert>
         ) : null}
         <p className="muted small-print">
           Existing listings stay up. If the new size is smaller, the farmer can&apos;t add more

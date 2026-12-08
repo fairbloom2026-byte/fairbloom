@@ -30,7 +30,7 @@ import {
   reviewReasons,
   type ReasonTone,
 } from "./flags";
-import { EmptyState, ErrorPanel, LoadingRows, Modal } from "./ui";
+import { EmptyState, ErrorPanel, InlineAlert, LoadingRows, Modal } from "./ui";
 
 type Notify = (message: string, tone?: "success" | "error") => void;
 type Decision = "approve" | "reject" | "request_new_proof";
@@ -473,13 +473,10 @@ function DecisionModal({
           <span>{partiesLabel(item)}</span>
         </p>
         {decision === "approve" && reasons.length ? (
-          <div className="info-banner info-banner-warning">
-            <AlertTriangle size={18} />
-            <span>
-              You are approving a sale the price check flagged:{" "}
-              {reasons.map((r) => r.title.toLowerCase()).join("; ")}.
-            </span>
-          </div>
+          <InlineAlert tone="warning" title="Flagged by the price check">
+            You&apos;re approving it anyway. Reason:{" "}
+            {reasons.map((r) => r.title.toLowerCase()).join("; ")}.
+          </InlineAlert>
         ) : null}
         <p className="muted">{copy.help}</p>
         {copy.reasonLabel ? (
@@ -502,9 +499,9 @@ function DecisionModal({
           </label>
         ) : null}
         {error ? (
-          <div className="form-error" role="alert">
+          <InlineAlert tone="danger" title="Couldn't save this decision">
             {error}
-          </div>
+          </InlineAlert>
         ) : null}
         <div className="modal-actions">
           <button type="button" className="button button-quiet" onClick={onClose}>

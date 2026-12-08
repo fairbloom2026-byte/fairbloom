@@ -1,5 +1,17 @@
-import { useEffect, useRef, type ReactNode } from "react";
-import { ArrowLeft, ArrowRight, Check, Flower2, RefreshCw, ShieldX, X } from "lucide-react";
+import { useId, type ReactNode } from "react";
+import Alert from "react-bootstrap/Alert";
+import BsModal from "react-bootstrap/Modal";
+import {
+  AlertTriangle,
+  ArrowLeft,
+  ArrowRight,
+  Check,
+  CircleCheck,
+  Flower2,
+  Info,
+  RefreshCw,
+  ShieldX,
+} from "lucide-react";
 import {
   capitalize,
   dealParties,
@@ -123,17 +135,63 @@ export function EmptyState({
   );
 }
 
+export type AlertTone = "danger" | "warning" | "success" | "info";
+export const ALERT_ICON: Record<AlertTone, typeof Check> = {
+  danger: ShieldX,
+  warning: AlertTriangle,
+  success: CircleCheck,
+  info: Info,
+};
+
+/**
+ * Inline message (Bootstrap alert in the FairBloom palette): accent bar, icon badge, an optional
+ * bold heading, then the message. Errors are announced right away; other tones politely.
+ */
+export function InlineAlert({
+  tone,
+  title,
+  children,
+  action,
+  className = "",
+}: {
+  tone: AlertTone;
+  title?: string;
+  children: ReactNode;
+  action?: ReactNode;
+  className?: string;
+}) {
+  const Icon = ALERT_ICON[tone];
+  return (
+    <Alert
+      variant={tone}
+      className={`fb-alert ${title ? "" : "fb-alert-plain"} ${className}`.trim()}
+      role={tone === "danger" ? "alert" : "status"}
+    >
+      <span className="fb-alert-badge" aria-hidden="true">
+        <Icon size={17} />
+      </span>
+      <div className="fb-alert-body">
+        {title ? <strong className="fb-alert-title">{title}</strong> : null}
+        <div className="fb-alert-text">{children}</div>
+      </div>
+      {action ? <div className="fb-alert-action">{action}</div> : null}
+    </Alert>
+  );
+}
+
 export function ErrorPanel({ message, onRetry }: { message: string; onRetry: () => void }) {
   return (
-    <div className="error-panel" role="alert">
-      <div>
-        <ShieldX size={18} />
-        <span>{message}</span>
-      </div>
-      <button className="button button-quiet button-sm" onClick={onRetry}>
-        <RefreshCw size={14} /> Try again
-      </button>
-    </div>
+    <InlineAlert
+      tone="danger"
+      title="Something went wrong"
+      action={
+        <button className="button button-quiet button-sm" onClick={onRetry}>
+          <RefreshCw size={14} /> Try again
+        </button>
+      }
+    >
+      {message}
+    </InlineAlert>
   );
 }
 
@@ -171,55 +229,29 @@ export function Modal({
   onClose: () => void;
   className?: string;
 }) {
-  const cardRef = useRef<HTMLElement>(null);
-  // Keep the latest onClose without re-running the focus effect on every render.
-  const closeRef = useRef(onClose);
-  useEffect(() => {
-    closeRef.current = onClose;
-  });
-
-  useEffect(() => {
-    // Move keyboard focus into the dialog, and give it back to the opener on close.
-    const opener = document.activeElement as HTMLElement | null;
-    const card = cardRef.current;
-    const first = card?.querySelector<HTMLElement>(
-      "textarea, input, select, button:not(.modal-close)"
-    );
-    (first ?? card)?.focus();
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") closeRef.current();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => {
-      window.removeEventListener("keydown", onKeyDown);
-      opener?.focus?.();
-    };
-  }, []);
-
+  const titleId = useId();
+  const wide = className.includes("document-preview-modal");
   return (
-    <div
-      className="modal-backdrop"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
-      }}
+    // Bootstrap modal: traps focus, closes on Escape or a backdrop click, returns focus on close.
+    <BsModal
+      show
+      onHide={onClose}
+      centered
+      size={wide ? "lg" : undefined}
+      dialogClassName={`fb-modal ${className}`.trim()}
+      aria-labelledby={titleId}
+      // Start in the first field so the admin can type straight away.
+      onEntered={(node: HTMLElement) =>
+        node.querySelector<HTMLElement>(".modal-body textarea, .modal-body input")?.focus()
+      }
     >
-      <section
-        ref={cardRef}
-        tabIndex={-1}
-        className={`modal-card ${className}`.trim()}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="modal-title"
-      >
-        <div className="modal-heading">
-          <h2 id="modal-title">{title}</h2>
-          <button className="icon-button modal-close" aria-label="Close" onClick={onClose}>
-            <X size={18} />
-          </button>
-        </div>
-        {children}
-      </section>
-    </div>
+      <BsModal.Header closeButton closeLabel="Close">
+        <BsModal.Title as="h2" id={titleId}>
+          {title}
+        </BsModal.Title>
+      </BsModal.Header>
+      <BsModal.Body>{children}</BsModal.Body>
+    </BsModal>
   );
 }
 

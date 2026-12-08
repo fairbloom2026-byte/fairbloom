@@ -12,6 +12,12 @@ export default defineConfig(({ mode }) => {
   }
   return {
     plugins: [react()],
+    css: {
+      preprocessorOptions: {
+        // Bootstrap 5 still uses Sass @import and color functions; hide its deprecation noise.
+        scss: { quietDeps: true, silenceDeprecations: ["import", "global-builtin", "color-functions", "if-function"] },
+      },
+    },
     server: {
       proxy: {
         "/api": {
